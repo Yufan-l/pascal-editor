@@ -1,4 +1,13 @@
 export {
+  decodeRoomPlan,
+  RoomPlanInputError,
+  type RoomPlanObject,
+  type RoomPlanPoint,
+  type RoomPlanRoom,
+  type RoomPlanSurface,
+  roomPlanWorldPoint,
+} from './roomplan'
+export {
   ArkitDeviceMotionTrajectorySchema,
   ArkitPointCloudPayloadSchema,
   ArkitSurfaceMeshPayloadSchema,

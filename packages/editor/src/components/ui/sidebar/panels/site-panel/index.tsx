@@ -136,6 +136,8 @@ const PropertyLineSection = memo(function PropertyLineSection() {
   if (!siteNode) return null
 
   const points = siteNode.polygon?.points ?? []
+  // Indoor captures have no surveyed property line. Do not display a zero-area parcel.
+  if (points.length < 3) return null
   const area = calculatePolygonArea(points)
   const perimeter = calculatePerimeter(points)
   const isEditing = mode === 'edit'

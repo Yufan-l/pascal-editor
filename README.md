@@ -219,6 +219,10 @@ To have the container hosted and managed for you, deploy it on Elestio:
 
 <a href="https://dash.elest.io/deploy?soft=Pascal&id=595"><img src="https://elest.io/images/logos/deploy-to-elestio-btn.svg" alt="Deploy on Elestio" height="32"></a>
 
+## Import an Apple RoomPlan room
+
+Load a native processed `room.json` through Settings → Load Build to convert a single room into editable Pascal walls, doors, windows, a floor zone, and detected object bounds in both views. Review the conversion warnings before replacing the open scene. Detailed furniture assets, ZIPs, curves, and multiple rooms are not imported. See [RoomPlan import](docs/roomplan-import.md) for scope, assumptions, and the local conversion command.
+
 ## Use the published packages
 
 Install the full built-in viewer set, then load the built-in plugin once before mounting

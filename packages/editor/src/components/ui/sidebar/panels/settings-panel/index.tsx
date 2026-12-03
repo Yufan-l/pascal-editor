@@ -1,3 +1,4 @@
+import { prepareBuildImport } from '../../../../../lib/prepare-build-import'
 import { downloadProjectFile } from '../../../../../lib/download-project-file'
 import {
   getProjectFileSink,
@@ -14,7 +15,6 @@ import {
   type ParsedBuildJson,
   useRegistryVersion,
   useScene,
-  validateBuildJson,
 } from '@pascal-app/core'
 import { useViewer, viewerPresentationRegistry } from '@pascal-app/viewer'
 import { TreeView, VisualJson } from '@visual-json/react'
@@ -541,6 +541,7 @@ export function SettingsPanel({
     null,
   )
   const [floorplanExportError, setFloorplanExportError] = useState<string | null>(null)
+  const fileImportGeneration = useRef(0)
   const [pendingImport, setPendingImport] = useState<PendingImport | null>(null)
   const [projectIdCopyState, setProjectIdCopyState] = useState<'idle' | 'copied' | 'error'>('idle')
   const exportableNodeTypes = useMemo(() => {
@@ -640,35 +641,14 @@ export function SettingsPanel({
     if (!file) return
 
     const fileSink = getProjectFileSink()
+    const projectId = useViewer.getState().projectId
+    const generation = ++fileImportGeneration.current
+    const isCurrent = () => generation === fileImportGeneration.current && projectId === useViewer.getState().projectId && fileSink === getProjectFileSink()
     const reader = new FileReader()
     reader.onload = async (event) => {
       const text = event.target?.result as string
-      let parsed: unknown
-      try {
-        parsed = JSON.parse(text)
-      } catch {
-        setPendingImport({
-          fileName: file.name,
-          fileSizeBytes: file.size,
-          result: {
-            ok: false,
-            parsed: null,
-            stats: { total: 0, byType: {}, pluginTypes: {}, unknownTypes: {}, floorAreaM2: 0 },
-            errors: [
-              {
-                severity: 'error',
-                code: 'invalid_json',
-                message: 'File could not be parsed as JSON.',
-              },
-            ],
-            warnings: [],
-            schemaIssues: [],
-            schemaIssueCount: 0,
-          },
-        })
-        return
-      }
-      const result = validateBuildJson(parsed)
+      const result = await prepareBuildImport(text)
+      if (!isCurrent()) return
       if (result.ok) {
         try {
           await fileSink?.({ blob: file, name: file.name })
@@ -676,7 +656,7 @@ export function SettingsPanel({
           setModelExportError(error instanceof Error ? error.message : 'Could not save the source file')
           return
         }
-        if (fileSink !== getProjectFileSink()) return
+        if (!isCurrent()) return
       }
       setPendingImport({
         fileName: file.name,

@@ -711,9 +711,8 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
   const showSiteSurfaces = node.visible !== false
   const showGround = siteGroundShown(node, { belowGrade })
 
-  if (!(node && lineGeometry)) {
-    return null
-  }
+  // An indoor capture may have no surveyed parcel. Its boundary is optional;
+  // the site still registers and mounts the buildings beneath it.
 
   return (
     <group ref={ref} {...handlers}>
@@ -850,7 +849,7 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
         )}
 
         {/* Simple boundary line */}
-        {showSiteSurfaces && !ribbons && (
+        {showSiteSurfaces && !ribbons && lineGeometry && (
           // @ts-expect-error
           <line frustumCulled={false} geometry={lineGeometry} renderOrder={9}>
             <lineBasicMaterial color="#f59e0b" linewidth={2} opacity={0.6} transparent />

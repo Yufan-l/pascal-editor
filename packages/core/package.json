@@ -140,6 +140,11 @@
       "types": "./dist/runtime/index.d.ts",
       "import": "./dist/runtime/index.js",
       "default": "./dist/runtime/index.js"
+    },
+    "./capture-import": {
+      "types": "./dist/capture-import/index.d.ts",
+      "import": "./dist/capture-import/index.js",
+      "default": "./dist/capture-import/index.js"
     }
   },
   "files": [

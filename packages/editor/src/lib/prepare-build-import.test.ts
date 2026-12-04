@@ -83,6 +83,6 @@ test('a native RoomPlan file becomes an editable scene with construction warning
   expect(result.ok).toBe(true)
   expect(result.stats.byType.wall).toBe(4)
   expect(result.stats.byType['procedural-item']).toBe(1)
-  expect(result.warnings.some((w) => w.code === 'object_bounds')).toBe(true)
+  expect(result.warnings.some((w) => w.code === 'object_models')).toBe(true)
   expect(result.warnings.some((w) => w.code === 'assumed_construction')).toBe(true)
 })

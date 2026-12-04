@@ -6,7 +6,6 @@ import {
   roomPlanWorldPoint,
 } from '../capture/roomplan'
 import { createZone, structureChangeBatch } from '../commands/structure'
-import { containsPoint } from '../lib/polygon-boolean'
 import { roomFloorElevation } from '../lib/room-floor-elevation'
 import { queryProceduralItem } from '../procedural-items/query'
 import { boxCorners, transformPoint } from '../procedural-items/spatial'
@@ -28,6 +27,12 @@ import {
   WallNode,
 } from '../schema'
 import { validateBuildJson } from '../validation/validate-build-json'
+import {
+  floorBoundarySide,
+  GEOMETRY_TOLERANCE,
+  openingFitsWall,
+  surfaceGeometryError,
+} from './geometry'
 import { capturedObjectNode } from './objects'
 
 type Point = [number, number]
@@ -46,6 +51,7 @@ export type CaptureImportReport = {
   diagnostics: CaptureImportDiagnostic[]
   maxWallEndpointErrorMetres: number
   maxOpeningCenterErrorMetres: number
+  maxOpeningCornerErrorMetres: number
   maxObjectCornerErrorMetres: number
 }
 function fail(code: string, message: string, id?: string): never {
@@ -131,9 +137,10 @@ export function prepareCaptureImport(input: {
     provisionalStoreyHeight: Math.max(...walls.map((w) => w.dimensions[1])),
     objectCountRetainedInSource: room.objectCount,
     objectCountImported: room.objects.length,
-    sourceMap: {},
+    sourceMap: Object.create(null),
     maxWallEndpointErrorMetres: 0,
     maxOpeningCenterErrorMetres: 0,
+    maxOpeningCornerErrorMetres: 0,
     maxObjectCornerErrorMetres: 0,
     diagnostics: [
       {
@@ -144,8 +151,8 @@ export function prepareCaptureImport(input: {
   }
   if (room.objectCount)
     report.diagnostics.push({
-      code: 'object_bounds',
-      message: `${room.objectCount} detected objects imported as editable bounding volumes with plan symbols. Categories, confidence and source references are retained. Shapes and colors are illustrative; exact furniture models are not inferred.`,
+      code: 'object_models',
+      message: `${room.objectCount} detected objects imported as editable category models where available, with bounding volumes for unknown categories. Measured dimensions, categories, confidence and source references are retained. Shape details and finishes are illustrative.`,
     })
   const refs = (id: string) => ({ refs: [{ ns: `cap:${input.sourceId}`, id }] })
   const scene = openDetachedScene(
@@ -190,20 +197,16 @@ export function prepareCaptureImport(input: {
       const sourceWalls = new Map<string, Wall>()
       const records = walls.map((s) => {
         const start = plan(s, -s.dimensions[0] / 2),
-          end = plan(s, s.dimensions[0] / 2),
-          mid = plan(s, 0)
-        const normal: Point = [
-          -(end[1] - start[1]) / distance(start, end),
-          (end[0] - start[0]) / distance(start, end),
-        ]
-        const inside = (sign: number) =>
-          containsPoint(
-            [{ outer: polygon, holes: [] }],
-            [mid[0] + normal[0] * 0.01 * sign, mid[1] + normal[1] * 0.01 * sign],
-          )
-        const a = inside(1),
-          b = inside(-1)
-        if (a === b)
+          end = plan(s, s.dimensions[0] / 2)
+        const side = floorBoundarySide(start, end, polygon)
+        if (side?.continued)
+          report.diagnostics.push({
+            code: 'wall_face_continuation',
+            sourceId: s.id,
+            message:
+              'Wall thickness side is inferred from a connected or overlapping, aligned floor edge. Observed wall endpoints and the detected floor polygon are preserved.',
+          })
+        if (!side)
           fail(
             'ambiguous_wall_face',
             'Cannot establish which observed wall face bounds this floor.',
@@ -223,7 +226,7 @@ export function prepareCaptureImport(input: {
           end,
           height: s.dimensions[1],
           thickness,
-          justification: a ? 'b' : 'a',
+          justification: side.left ? 'b' : 'a',
           provenance: refs(s.id),
         })
         sourceWalls.set(s.id, node)
@@ -257,11 +260,7 @@ export function prepareCaptureImport(input: {
       const nodes = () => scene.store.getState().nodes
       const openingChecks: {
         id: AnyNodeId
-        sourceId: string
-        x: number
-        y: number
-        width: number
-        height: number
+        surface: RoomPlanSurface
       }[] = []
       for (const s of room.surfaces.filter(
         (s) => s.kind === 'door' || s.kind === 'window' || s.kind === 'opening',
@@ -270,25 +269,20 @@ export function prepareCaptureImport(input: {
         let host = s.parentId ? sourceWalls.get(s.parentId) : undefined
         if (s.parentId && !host) fail('missing_parent', 'Opening references an unknown wall.', s.id)
         if (!host) {
-          const candidates = [...sourceWalls.values()].filter((w) => {
-            const p = project(center, w.start, w.end)
-            return p.distance <= 0.01 && p.t >= 0 && p.t <= 1
-          })
+          const candidates = [...sourceWalls.values()].filter((w) =>
+            openingFitsWall(s, w, datum, nodes()),
+          )
           if (candidates.length !== 1)
             fail('ambiguous_opening', 'Opening must have exactly one compatible host wall.', s.id)
           host = candidates[0]!
         }
         const p = project(center, host.start, host.end)
-        if (p.distance > 0.01 || p.t < 0 || p.t > 1)
-          fail('opening_off_wall', 'Opening center does not lie on its host wall.', s.id)
-        const axis = s.transform
-        const direction: Point = [host.end[0] - host.start[0], host.end[1] - host.start[1]]
-        if (
-          Math.abs(
-            (axis[0]! * direction[0] + axis[2]! * direction[1]) / distance(host.start, host.end),
-          ) < 0.9999
-        )
-          fail('opening_orientation', 'Opening and host wall are not parallel.', s.id)
+        if (p.distance > GEOMETRY_TOLERANCE || p.t < 0 || p.t > 1)
+          fail(
+            'opening_off_wall',
+            'Opening center is more than 1 mm from its host wall or outside its span.',
+            s.id,
+          )
         const bottom = s.transform[13]! - s.dimensions[1] / 2 - datum
         const planned = planWallOpening(nodes(), {
           kind: s.kind === 'window' ? 'window' : 'door',
@@ -299,14 +293,11 @@ export function prepareCaptureImport(input: {
           height: s.dimensions[1],
           sillHeight: Math.abs(bottom) < 1e-6 ? 0 : bottom,
         })
-        const desiredY = s.transform[13]! - datum
-        if (
-          Math.abs(planned.node.position[0] - p.t * distance(host.start, host.end)) > 0.001 ||
-          Math.abs(planned.node.position[1] - desiredY) > 0.001
-        )
+        const error = surfaceGeometryError(s, host, planned.node, datum)
+        if (error.corners > GEOMETRY_TOLERANCE)
           fail(
             'opening_would_move',
-            'Pascal would move this opening more than 1 mm; conversion is blocked.',
+            'Pascal would change this opening geometry by more than 1 mm; conversion is blocked.',
             s.id,
           )
         const node = { ...planned.node, provenance: refs(s.id) }
@@ -314,11 +305,7 @@ export function prepareCaptureImport(input: {
         report.sourceMap[s.id] = [node.id]
         openingChecks.push({
           id: node.id,
-          sourceId: s.id,
-          x: p.t * distance(host.start, host.end),
-          y: desiredY,
-          width: s.dimensions[0],
-          height: s.dimensions[1],
+          surface: s,
         })
       }
       const objectLabels = new Map<string, number>()
@@ -338,36 +325,52 @@ export function prepareCaptureImport(input: {
         fail('floor_datum_changed', 'Reconciliation shifted the walking surface.')
       for (const check of openingChecks) {
         const node = nodes()[check.id]
+        const sourceId = check.surface.id
         if (node?.type !== 'door' && node?.type !== 'window')
-          fail('opening_removed', 'Reconciliation removed an opening.', check.sourceId)
-        const error = Math.hypot(node.position[0] - check.x, node.position[1] - check.y)
-        report.maxOpeningCenterErrorMetres = Math.max(report.maxOpeningCenterErrorMetres, error)
-        if (
-          error > 0.001 ||
-          Math.abs(node.width - check.width) > 0.001 ||
-          Math.abs(node.height - check.height) > 0.001
+          fail('opening_removed', 'Reconciliation removed an opening.', sourceId)
+        const host = node.parentId ? nodes()[node.parentId as AnyNodeId] : undefined
+        if (host?.type !== 'wall') fail('opening_removed', 'Opening lost its host wall.', sourceId)
+        const error = surfaceGeometryError(check.surface, host, node, datum)
+        report.maxOpeningCenterErrorMetres = Math.max(
+          report.maxOpeningCenterErrorMetres,
+          error.center,
         )
-          fail(
-            'opening_geometry_changed',
-            'Reconciliation changed an observed opening.',
-            check.sourceId,
-          )
+        report.maxOpeningCornerErrorMetres = Math.max(
+          report.maxOpeningCornerErrorMetres,
+          error.corners,
+        )
+        if (
+          error.corners > GEOMETRY_TOLERANCE ||
+          Math.abs(node.width - check.surface.dimensions[0]) > GEOMETRY_TOLERANCE ||
+          Math.abs(node.height - check.surface.dimensions[1]) > GEOMETRY_TOLERANCE
+        )
+          fail('opening_geometry_changed', 'Reconciliation changed an observed opening.', sourceId)
       }
-      for (const [id, wall] of sourceWalls) {
-        const result = nodes()[wall.id]
-        if (result?.type === 'wall')
-          report.maxWallEndpointErrorMetres = Math.max(
-            report.maxWallEndpointErrorMetres,
-            distance(result.start, wall.start),
-            distance(result.end, wall.end),
-          )
-        if (
-          result?.type !== 'wall' ||
-          distance(result.start, wall.start) > 0.001 ||
-          distance(result.end, wall.end) > 0.001 ||
-          Math.abs((result.height ?? 0) - (wall.height ?? 0)) > 0.001
+      for (const surface of walls) {
+        const result = nodes()[sourceWalls.get(surface.id)!.id]
+        if (result?.type !== 'wall')
+          fail('wall_geometry_changed', 'Reconciliation removed an observed wall.', surface.id)
+        const height = result.height ?? 0
+        const error = surfaceGeometryError(
+          surface,
+          result,
+          {
+            position: [distance(result.start, result.end) / 2, height / 2, 0],
+            width: distance(result.start, result.end),
+            height,
+          },
+          datum,
         )
-          fail('wall_geometry_changed', 'Reconciliation changed an observed wall.', id)
+        report.maxWallEndpointErrorMetres = Math.max(
+          report.maxWallEndpointErrorMetres,
+          error.corners,
+        )
+        if (error.corners > GEOMETRY_TOLERANCE)
+          fail(
+            'wall_geometry_changed',
+            'Conversion changed observed wall geometry by more than 1 mm.',
+            surface.id,
+          )
       }
       for (const object of room.objects) {
         const result = nodes()[report.sourceMap[object.id]![0]! as AnyNodeId]

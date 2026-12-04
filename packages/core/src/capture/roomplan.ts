@@ -28,7 +28,7 @@ export class RoomPlanInputError extends Error {
     message: string,
     readonly sourceId?: string,
   ) {
-    super(message)
+    super(sourceId ? `${message} Source: ${sourceId}.` : message)
     this.name = 'RoomPlanInputError'
   }
 }
@@ -71,6 +71,11 @@ function rigid(matrix: number[], path: string) {
     b[0]! * (a[1]! * c[2]! - a[2]! * c[1]!) +
     c[0]! * (a[1]! * b[2]! - a[2]! * b[1]!)
   if (!close(determinant, 1)) invalid(`${path} must be right-handed.`)
+}
+function upright(matrix: number[]) {
+  return (
+    Math.abs(matrix[5]! - 1) <= 0.0001 && [1, 4, 6, 9].every((i) => Math.abs(matrix[i]!) <= 0.0001)
+  )
 }
 /** Decode native processed CapturedRoom JSON, never the phone's derived observations.json. */
 export function decodeRoomPlan(input: unknown): RoomPlanRoom {
@@ -118,9 +123,13 @@ export function decodeRoomPlan(input: unknown): RoomPlanRoom {
         invalid(`${path}.dimensions must describe a positive surface.`)
       const transform = numbers(item.transform, 16, `${path}.transform`)
       rigid(transform, `${path}.transform`)
-      if (kind !== 'floor' && Math.abs(transform[5]! - 1) > 0.0001)
+      if (kind !== 'floor' && !upright(transform))
         throw new RoomPlanInputError('unsupported_tilt', 'Only upright surfaces are supported.', id)
-      if (kind === 'floor' && Math.abs(Math.abs(transform[9]!) - 1) > 0.0001)
+      if (
+        kind === 'floor' &&
+        (Math.abs(Math.abs(transform[9]!) - 1) > 0.0001 ||
+          [1, 5, 8, 10].some((i) => Math.abs(transform[i]!) > 0.0001))
+      )
         throw new RoomPlanInputError(
           'unsupported_floor',
           'Only horizontal floors are supported.',
@@ -136,8 +145,15 @@ export function decodeRoomPlan(input: unknown): RoomPlanRoom {
         kind !== 'floor' &&
         corners.length &&
         (corners.length !== 4 ||
+          new Set(corners.map((p) => `${Math.sign(p[0])}:${Math.sign(p[1])}`)).size !== 4 ||
+          corners.some((p, i) => {
+            const next = corners[(i + 1) % corners.length]!
+            return Math.sign(p[0]) !== Math.sign(next[0]) && Math.sign(p[1]) !== Math.sign(next[1])
+          }) ||
           corners.some(
             (p) =>
+              p[0] === 0 ||
+              p[1] === 0 ||
               Math.abs(Math.abs(p[0]) - dimensions[0] / 2) > 0.001 ||
               Math.abs(Math.abs(p[1]) - dimensions[1] / 2) > 0.001 ||
               Math.abs(p[2]) > 0.001,
@@ -181,7 +197,7 @@ export function decodeRoomPlan(input: unknown): RoomPlanRoom {
       invalid(`${path}.dimensions must be positive and within the 30 metre item limit.`)
     const transform = numbers(item.transform, 16, `${path}.transform`)
     rigid(transform, `${path}.transform`)
-    if (Math.abs(transform[5]! - 1) > 0.0001)
+    if (!upright(transform))
       throw new RoomPlanInputError(
         'unsupported_object_tilt',
         'Only upright object bounds are supported.',

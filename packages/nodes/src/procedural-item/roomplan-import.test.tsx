@@ -4,7 +4,7 @@ import { captureRegistryVersions, prepareCaptureImport } from '@pascal-app/core/
 import { renderPlugin } from '@pascal-app/nodes/render'
 import { FloorElevationSystem } from '@pascal-app/viewer'
 import { create } from '@react-three/test-renderer'
-import { Box3, Matrix4, Vector3 } from 'three'
+import { Box3, Matrix4, Mesh, Vector3 } from 'three'
 
 globalThis.requestAnimationFrame ??= () => 0
 globalThis.cancelAnimationFrame ??= () => {}
@@ -16,6 +16,25 @@ const points = [
   [0, 3],
 ]
 const yaw = 0.63
+const categories = [
+  'storage',
+  'refrigerator',
+  'stove',
+  'bed',
+  'sink',
+  'washerDryer',
+  'toilet',
+  'bathtub',
+  'oven',
+  'dishwasher',
+  'table',
+  'sofa',
+  'chair',
+  'fireplace',
+  'television',
+  'stairs',
+  'storage',
+]
 const source = {
   version: 2,
   walls: points.map((a, i) => {
@@ -60,9 +79,9 @@ const source = {
   doors: [],
   windows: [],
   openings: [],
-  objects: [0, 1].map((i) => ({
-    identifier: `cabinet-${i}`,
-    category: { storage: {} },
+  objects: categories.map((category, i) => ({
+    identifier: `object-${i}`,
+    category: { [category]: {} },
     confidence: { low: {} },
     attributes: { StorageType: 'cabinet' },
     dimensions: [0.8, 0.6, 0.35],
@@ -80,14 +99,14 @@ const source = {
       Math.cos(yaw),
       0,
       1 + i,
-      -1.7 + i * 1.8,
+      -1.7 + (i === categories.length - 1 ? 1.8 : 0),
       1.5,
       1,
     ],
   })),
 }
 
-test('RoomPlan bounds render at their source position in 3D and as rotated plan symbols, including raised cabinets', async () => {
+test('RoomPlan category models fit their source frames in 3D and rotated plan symbols, including raised cabinets', async () => {
   const previous = useScene.getState(),
     restore = nodeRegistry._snapshot()
   await loadPlugin(renderPlugin)
@@ -142,11 +161,28 @@ test('RoomPlan bounds render at their source position in 3D and as rotated plan 
           }),
         ),
       )
-      const expected = new Box3().setFromPoints(corners),
-        actual = new Box3().setFromObject(root!)
-      for (const edge of ['min', 'max'] as const)
-        for (const axis of ['x', 'y', 'z'] as const)
-          expect(actual[edge][axis]).toBeCloseTo(expected[edge][axis], 5)
+      matrix.setPosition(new Vector3().setFromMatrixPosition(matrix).add(new Vector3(0, 2, 0)))
+      const inverse = matrix.invert(),
+        actual = new Box3()
+      let vertices = 0
+      root!.updateMatrixWorld(true)
+      root!.traverse((object) => {
+        if (!(object instanceof Mesh)) return
+        const position = object.geometry.getAttribute('position')
+        vertices += position.count
+        for (let vertex = 0; vertex < position.count; vertex++)
+          actual.expandByPoint(
+            new Vector3()
+              .fromBufferAttribute(position, vertex)
+              .applyMatrix4(object.matrixWorld)
+              .applyMatrix4(inverse),
+          )
+      })
+      expect(vertices).toBeGreaterThan(36)
+      for (const [axis, dimension] of ['x', 'y', 'z'].entries()) {
+        expect(actual.min[dimension as 'x' | 'y' | 'z']).toBeCloseTo(-raw.dimensions[axis]! / 2, 5)
+        expect(actual.max[dimension as 'x' | 'y' | 'z']).toBeCloseTo(raw.dimensions[axis]! / 2, 5)
+      }
       const glyph = nodeRegistry.get(node.type)!.floorplan!(node, {
         resolve: (id) => converted.document.nodes[id],
         parent: converted.document.nodes[node.parentId!],

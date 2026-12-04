@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { decodeRoomPlan, roomPlanWorldPoint } from '../capture/roomplan'
+import { area } from '../lib/polygon-boolean'
 import { roomFloorElevation } from '../lib/room-floor-elevation'
 import { evaluateRecipe } from '../procedural-items/recipe'
 import {
@@ -166,7 +167,7 @@ describe('RoomPlan conversion', () => {
     expect(object?.metadata.roomplan).toMatchObject({
       category: 'storage',
       confidence: 'medium',
-      representation: 'detected-bounds',
+      representation: 'category-model',
     })
     if (object?.type !== 'procedural-item') throw Error('object missing')
     expect(object.position).toEqual([11, 1.7, -4])
@@ -203,7 +204,11 @@ describe('RoomPlan conversion', () => {
     store.getState().updateNode(objectId as never, { parameters: { width: 1.2 } })
     const object = store.getState().nodes[objectId]
     if (object?.type !== 'procedural-item') throw Error('object missing after load')
-    expect(evaluateRecipe(object.recipe, object.parameters).dimensions).toEqual([1.2, 0.6, 0.4])
+    for (const [axis, expected] of [1.2, 0.6, 0.4].entries())
+      expect(evaluateRecipe(object.recipe, object.parameters).dimensions[axis]).toBeCloseTo(
+        expected,
+        6,
+      )
     expect(
       JSON.parse(JSON.stringify(sceneDocumentOf(store))).nodes[objectId].metadata.roomplan
         .confidence,
@@ -217,6 +222,7 @@ describe('RoomPlan conversion', () => {
       identifier: 'future-object',
       category: { robotVacuum: {} } as never,
       parentIdentifier: 'source-cabinet',
+      representation: 'detected-bounds',
     })
     const result = convert(room)
     expect(result.report.objectCountImported).toBe(2)
@@ -234,6 +240,64 @@ describe('RoomPlan conversion', () => {
     room.objects = []
     expect(convert(room).report.objectCountImported).toBe(0)
   })
+  test('imports every supported object category as a recognizable, resizable model inside its scanned bounds', () => {
+    const categories = [
+      'storage',
+      'refrigerator',
+      'stove',
+      'bed',
+      'sink',
+      'washerDryer',
+      'toilet',
+      'bathtub',
+      'oven',
+      'dishwasher',
+      'table',
+      'sofa',
+      'chair',
+      'fireplace',
+      'television',
+      'stairs',
+    ]
+    const room = fixture()
+    room.objects = categories.map((category) => ({
+      ...room.objects[0]!,
+      identifier: `object-${category}`,
+      category: { [category]: {} } as never,
+    }))
+    const { document, report } = convert(room)
+    expect(report.objectCountImported).toBe(categories.length)
+    for (const category of categories) {
+      const node = document.nodes[report.sourceMap[`object-${category}`]![0]!]
+      if (node?.type !== 'procedural-item') throw Error(`Missing ${category}`)
+      expect(node.metadata.roomplan).toMatchObject({
+        category,
+        representation: 'category-model',
+        modelCatalog: 'roomplan-objects@1',
+      })
+      for (const dimensions of [
+        [0.8, 0.6, 0.4],
+        [1.2, 0.9, 0.7],
+        [0.3, 0.2, 0.015],
+      ]) {
+        const parameters = Object.fromEntries(
+          ['width', 'height', 'depth'].map((key, i) => [key, dimensions[i]!]),
+        )
+        const evaluated = evaluateRecipe(node.recipe, parameters)
+        expect(evaluated.shapes.length).toBeGreaterThan(1)
+        for (let axis = 0; axis < 3; axis++) {
+          expect(evaluated.dimensions[axis]).toBeCloseTo(dimensions[axis]!, 6)
+          expect(evaluated.min[axis]).toBeCloseTo(axis === 1 ? 0 : -dimensions[axis]! / 2, 6)
+        }
+      }
+      expect(node.position).toEqual([11, 1.7, -4])
+      expect(node.rotation[1]).toBeCloseTo(0.4)
+      expect(node.recipe.slots.every((slot) => /^#[0-9a-f]{6}$/i.test(slot.color))).toBe(true)
+      expect(decodeURIComponent(node.metadata.floorPlanUrl as string)).toContain('<svg')
+    }
+    expect(report.maxObjectCornerErrorMetres).toBeLessThan(0.001)
+    expect(report.diagnostics.some((d) => d.code === 'object_models')).toBe(true)
+  })
   test('does not invent walls where detection is incomplete', () => {
     const room = fixture()
     room.walls.pop()
@@ -242,11 +306,219 @@ describe('RoomPlan conversion', () => {
     expect(Object.values(document.nodes).filter((n) => n.type === 'wall')).toHaveLength(3)
     expect(report.diagnostics.some((d) => d.code === 'unobserved_boundaries')).toBe(true)
   })
+  test('retains a detected wall continuing beyond a floor corner without extending the floor', () => {
+    for (const [corner, tip] of [
+      [
+        [4, 0],
+        [4.126, -0.0006],
+      ],
+      [
+        [3.9, 0],
+        [4.3, 0],
+      ],
+    ] as [P, P][])
+      for (const reverseFloor of [false, true])
+        for (const reverseWall of [false, true]) {
+          const room = fixture()
+          if (corner[0] < 4) room.walls[0] = surface('source-wall-0', 'wall', [0, 0], corner)
+          if (reverseFloor) room.floors[0]!.polygonCorners.reverse()
+          const start = reverseWall ? tip : corner,
+            end = reverseWall ? corner : tip
+          room.walls.push(surface('source-extension', 'wall', start, end))
+          const { document, report } = convert(room)
+          const nodes = Object.values(document.nodes)
+          expect(nodes.filter((n) => n.type === 'wall')).toHaveLength(5)
+          const wall = document.nodes[report.sourceMap['source-extension']![0]!]
+          if (wall?.type !== 'wall') throw Error('extension missing')
+          for (const [actual, expected] of [
+            [wall.start, world(start)],
+            [wall.end, world(end)],
+          ]) {
+            expect(actual![0]).toBeCloseTo(expected![0]!, 6)
+            expect(actual![1]).toBeCloseTo(expected![1]!, 6)
+          }
+          const face = getWallFaceLine(wall, reverseWall ? 'b' : 'a')
+          expect(face.start).toEqual({ x: wall.start[0], y: wall.start[1] })
+          expect(face.end).toEqual({ x: wall.end[0], y: wall.end[1] })
+          const zone = nodes.find((n) => n.type === 'zone')
+          if (zone?.type !== 'zone') throw Error('floor missing')
+          expect(area([{ outer: zone.polygon, holes: zone.holes }])).toBeCloseTo(12, 6)
+          expect(zone.polygon).toEqual(expect.arrayContaining(polygon.map(world)))
+          expect(report.diagnostics).toContainEqual({
+            code: 'wall_face_continuation',
+            sourceId: 'source-extension',
+            message: expect.any(String),
+          })
+          expect(report.maxWallEndpointErrorMetres).toBeLessThan(0.001)
+        }
+  })
+  test('resolves wall sides on a small detected floor sliver', () => {
+    const points: P[] = [
+      [0, 0],
+      [4, 0],
+      [4, 3],
+      [0, 3],
+      [0, 0.015],
+      [-0.04, 0],
+    ]
+    const room = fixture()
+    room.floors[0]!.polygonCorners = points.map((p) => [...p, 0])
+    room.walls = points.map((p, i) =>
+      surface(`wall-${i}`, 'wall', p, points[(i + 1) % points.length]!),
+    )
+    room.doors = []
+    room.windows = []
+    room.openings = []
+    const { document } = convert(room)
+    const walls = Object.values(document.nodes).filter((n) => n.type === 'wall')
+    expect(walls).toHaveLength(points.length)
+    expect(walls.every((w) => w.justification === 'b')).toBe(true)
+  })
+  test('chooses an implicit opening host only among walls containing its complete bounds', () => {
+    for (const [start, end] of [
+      [
+        [1.4, 0],
+        [1.5, 0],
+      ],
+      [
+        [1.00025, 0],
+        [1.89975, 0],
+      ],
+      [
+        [1.0008, 0.0008],
+        [1.901, 0.0008],
+      ],
+    ] as [P, P][]) {
+      const room = fixture()
+      room.doors[0]!.parentIdentifier = null
+      room.walls.push(surface('wall-fragment', 'wall', start, end))
+      const { document, report } = convert(room)
+      const door = document.nodes[report.sourceMap['source-door']![0]!]
+      expect(door?.parentId).toBe(report.sourceMap['source-wall-0']![0])
+    }
+  })
+  test('rejects opening projection or rotation that changes measured geometry by more than 1 mm', () => {
+    for (const rotate of [false, true]) {
+      const room = fixture()
+      const m = room.doors[0]!.transform
+      if (rotate) {
+        const dx = m[0]!,
+          dz = m[2]!,
+          c = Math.cos(0.01),
+          s = Math.sin(0.01)
+        m[0] = dx * c - dz * s
+        m[2] = dx * s + dz * c
+        m[8] = -m[2]
+        m[10] = m[0]
+      } else m[12]! += 0.009
+      expect(() => convert(room)).toThrow('more than 1 mm')
+    }
+  })
+  test('reports the actual world-space opening center error within the conversion tolerance', () => {
+    const room = fixture()
+    room.doors[0]!.transform[12]! += 0.0005
+    const { report } = convert(room)
+    expect(report.maxOpeningCenterErrorMetres).toBeCloseTo(0.0005, 6)
+  })
+  test('checks measured surface corners as well as their bounding dimensions', () => {
+    const room = fixture(),
+      wall = room.walls[0]!,
+      x = wall.dimensions[0]! / 2,
+      y = wall.dimensions[1]! / 2
+    wall.polygonCorners = [
+      [-x, -y, 0],
+      [x, -y, 0],
+      [x + 0.0008, y + 0.0008, 0],
+      [-x, y, 0],
+    ] as never
+    expect(() => convert(room)).toThrow('more than 1 mm')
+  })
+  test('serializes every source mapping including identifiers matching object prototype keys', () => {
+    const room = fixture()
+    room.objects[0]!.identifier = '__proto__'
+    const { report, document } = convert(room)
+    const sourceId = room.objects[0]!.identifier
+    const id = report.sourceMap[sourceId]![0]!
+    expect(document.nodes[id]?.type).toBe('procedural-item')
+    expect(JSON.parse(JSON.stringify(report)).sourceMap[sourceId]).toEqual([id])
+    expect(Object.hasOwn(report.sourceMap, '__proto__')).toBe(true)
+  })
+  test('imports unknown categories even when their names match object prototype keys', () => {
+    for (const category of ['constructor', 'toString']) {
+      const room = fixture()
+      room.objects[0]!.category = { [category]: {} } as never
+      const { document, report } = convert(room)
+      const item = document.nodes[report.sourceMap['source-cabinet']![0]!]
+      expect(item?.type).toBe('procedural-item')
+      expect(item?.metadata.roomplan).toMatchObject({ category })
+    }
+  })
   test('transforms floor-local XY corners onto world XZ', () => {
     const floor = decodeRoomPlan(fixture()).surfaces.find((s) => s.kind === 'floor')!
     expect(roomPlanWorldPoint(floor, [4, 3, 0])).toEqual([13, -1, -7])
   })
+  test('refuses walls without an identifiable floor side', () => {
+    for (const [start, end] of [
+      [
+        [4.1, 0],
+        [4.3, 0],
+      ],
+      [
+        [1, 1],
+        [3, 1],
+      ],
+      [
+        [0, 0],
+        [3, 0.03],
+      ],
+    ] as [P, P][]) {
+      const room = fixture()
+      room.walls.push(surface('ambiguous-wall', 'wall', start, end))
+      expect(() => convert(room)).toThrow(
+        'Cannot establish which observed wall face bounds this floor.',
+      )
+    }
+  })
   for (const [label, change] of [
+    [
+      'slightly tilted wall',
+      (r: ReturnType<typeof fixture>) => {
+        const m = r.walls[0]!.transform,
+          c = Math.cos(0.01),
+          s = Math.sin(0.01)
+        const x = m.slice(0, 3)
+        for (let i = 0; i < 3; i++) {
+          const y = i === 1 ? 1 : 0
+          m[i] = x[i]! * c + y * s
+          m[i + 4] = -x[i]! * s + y * c
+        }
+      },
+    ],
+    [
+      'degenerate rectangular surface corners',
+      (r: ReturnType<typeof fixture>) => {
+        const w = r.walls[0]!
+        w.polygonCorners = Array.from({ length: 4 }, () => [
+          w.dimensions[0]! / 2,
+          w.dimensions[1]! / 2,
+          0,
+        ]) as never
+      },
+    ],
+    [
+      'crossed rectangular surface perimeter',
+      (r: ReturnType<typeof fixture>) => {
+        const w = r.walls[0]!,
+          x = w.dimensions[0]! / 2,
+          y = w.dimensions[1]! / 2
+        w.polygonCorners = [
+          [-x, -y, 0],
+          [x, y, 0],
+          [-x, y, 0],
+          [x, -y, 0],
+        ] as never
+      },
+    ],
     [
       'non-finite geometry',
       (r: any) => {

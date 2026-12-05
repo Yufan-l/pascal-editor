@@ -211,6 +211,22 @@ msgstr "No matching kitchen items placed yet."
 msgid "app.kitchenBrowser.selectAndShowInScene"
 msgstr "Select and show in scene"
 
+#: apps/editor/components/language-picker.tsx
+msgid "app.languagePicker.failed"
+msgstr "Could not load the language."
+
+#: apps/editor/components/language-picker.tsx
+msgid "app.languagePicker.language"
+msgstr "Language"
+
+#: apps/editor/components/language-picker.tsx
+msgid "app.languagePicker.loading"
+msgstr "Loading language…"
+
+#: apps/editor/components/language-picker.tsx
+msgid "app.languagePicker.retry"
+msgstr "Retry"
+
 #: apps/editor/lib/build-palette.ts
 msgid "app.lib.buildPalette.ceiling"
 msgstr "Ceiling"

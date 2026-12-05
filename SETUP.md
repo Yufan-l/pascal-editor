@@ -36,6 +36,8 @@ cp .env.example .env
 | `PASCAL_AUTH` | No | `proxy` lets a reverse proxy that already authenticates every request replace the password. Ignored when `PASCAL_ADMIN_PASSWORD` is set. |
 | `PASCAL_SCENE_API_TOKEN` | No | Bearer token for agents, scripts, or reverse-proxy deployments calling `/api/scenes`. |
 | `PASCAL_SCENE_API_ORIGINS` | No | Comma-separated allowed origins for cross-origin scene API requests. |
+| `PASCAL_MCP_HTTP_TOKEN` | For Docker Compose | Bearer token for the MCP service at `http://localhost:3917/mcp`. |
+| `MCP_PORT` | No | Docker Compose MCP port on localhost (default: 3917). |
 | `PASCAL_DATA_DIR` | No | Directory holding `pascal.db` and artifacts (default: `~/.pascal/data`). |
 
 Local development and the official hosted editor work without any environment variables.
@@ -47,12 +49,23 @@ the same version as the `@pascal-app/*` packages (`latest` follows stable releas
 `beta` the prereleases). It holds the same portable runtime the CLI installs.
 
 ```bash
-PASCAL_ADMIN_PASSWORD=change-me PASCAL_PUBLIC_URL=https://pascal.example.com docker compose up -d
+# Set PASCAL_ADMIN_PASSWORD and PASCAL_MCP_HTTP_TOKEN in .env first.
+# Generate the MCP token with: openssl rand -hex 32
+PASCAL_PUBLIC_URL=https://pascal.example.com docker compose up -d --build
 ```
 
 The editor is then at your public URL. Saved scenes live in the `pascal-data` volume
 (`/data` in the container), so they survive `docker compose down` and image updates.
 `docker compose build` rebuilds the image from your checkout instead of pulling it.
+
+Compose also starts an authenticated MCP service at `http://localhost:3917/mcp`.
+It shares the editor's database and artifacts in `pascal-data`: use `list_scenes`,
+then `load_scene` to edit an existing project. Saved edits update the open editor.
+Connect a Streamable HTTP MCP client with `Authorization: Bearer <PASCAL_MCP_HTTP_TOKEN>`.
+The port is bound to localhost; a client on the Compose network can use
+`http://mcp:3917/mcp` with the same token. `MCP_PORT` changes the host port.
+Use one active agent client per MCP service because its default scene runtime is
+shared between sessions. This headless service has no `view_scene` renderer.
 
 How it is protected, by `apps/editor/lib/self-host-auth.ts`:
 

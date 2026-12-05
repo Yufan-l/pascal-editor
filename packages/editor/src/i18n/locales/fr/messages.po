@@ -523,6 +523,42 @@ msgstr "Aucun élément de cuisine correspondant placé pour l’instant."
 msgid "app.kitchenBrowser.selectAndShowInScene"
 msgstr "Sélectionner et afficher dans la scène"
 
+# English: "Could not load the language."
+# Source-Hash: b580c7f7b80a8763
+# Review: required
+# AI-Provider: Codex
+#: apps/editor/components/language-picker.tsx
+#, fuzzy
+msgid "app.languagePicker.failed"
+msgstr "Impossible de charger la langue."
+
+# English: "Language"
+# Source-Hash: 1fa24b4905737a8d
+# Review: required
+# AI-Provider: Codex
+#: apps/editor/components/language-picker.tsx
+#, fuzzy
+msgid "app.languagePicker.language"
+msgstr "Langue"
+
+# English: "Loading language…"
+# Source-Hash: df9d2bd6d52620a4
+# Review: required
+# AI-Provider: Codex
+#: apps/editor/components/language-picker.tsx
+#, fuzzy
+msgid "app.languagePicker.loading"
+msgstr "Chargement de la langue…"
+
+# English: "Retry"
+# Source-Hash: 1cc2e703cf2437dc
+# Review: required
+# AI-Provider: Codex
+#: apps/editor/components/language-picker.tsx
+#, fuzzy
+msgid "app.languagePicker.retry"
+msgstr "Réessayer"
+
 # Source-Hash: 4275c05172abd7fb
 # Review: required
 # AI-Provider: claude-code

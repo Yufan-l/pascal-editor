@@ -2,7 +2,7 @@
 
 # Matches `packageManager` in package.json and the version CI installs — a skew
 # here is what makes `--frozen-lockfile` fail inside the image but not locally.
-FROM oven/bun:1.4.4-alpine AS build
+FROM oven/bun:1.4.4-alpine AS dependencies
 WORKDIR /app
 
 # `next build` runs under `node`, and this image's `node` is a shim that re-execs
@@ -17,6 +17,26 @@ RUN apk add --no-cache 'nodejs>=24.22.1-r0'
 COPY . .
 RUN bun install --frozen-lockfile
 
+FROM dependencies AS mcp-build
+RUN ./node_modules/.bin/turbo run build --filter=@pascal-app/mcp
+RUN bun build packages/mcp/src/bin/pascal-mcp.ts --target=node --format=esm --minify-whitespace --outfile=/app/services/pascal-mcp.mjs
+RUN bun build packages/mcp/src/tools/geometry-script-worker.ts --target=node --format=esm --minify-whitespace --outfile=/app/services/geometry-script-worker.js
+
+FROM node:22.23.4-alpine AS mcp
+WORKDIR /app
+ENV NODE_ENV=production \
+    PASCAL_DATA_DIR=/data
+COPY --from=mcp-build --chown=node:node /app/services ./services
+COPY --from=mcp-build --chown=node:node /app/packages/mcp/package.json ./package.json
+RUN mkdir -p /data && chown node:node /data
+VOLUME /data
+USER node
+EXPOSE 3917
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
+  CMD node -e "fetch('http://127.0.0.1:3917/mcp', {headers: {Authorization: 'Bearer ' + process.env.PASCAL_MCP_HTTP_TOKEN}}).then(r => process.exit(r.status === 405 ? 0 : 1)).catch(() => process.exit(1))"
+CMD ["node", "services/pascal-mcp.mjs", "--http", "--host", "0.0.0.0", "--port", "3917"]
+
+FROM dependencies AS build
 # The image ships the same portable runtime as `npx @pascal-app/cli editor`:
 # Next's standalone output, pruned of sources and build-only files by the CLI's
 # staging script. One artifact, two distribution channels.

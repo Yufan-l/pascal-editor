@@ -21,5 +21,19 @@ services:
       - pascal-data:/data
     restart: unless-stopped
 
+  mcp:
+    build:
+      context: .
+      target: mcp
+    ports:
+      - "127.0.0.1:${MCP_PORT:-3917}:3917"
+    environment:
+      PASCAL_DATA_DIR: /data
+      PASCAL_EDITOR_ORIGIN: ${PASCAL_PUBLIC_URL:-http://localhost:${PORT:-3000}}
+      PASCAL_MCP_HTTP_TOKEN: ${PASCAL_MCP_HTTP_TOKEN:?Set PASCAL_MCP_HTTP_TOKEN}
+    volumes:
+      - pascal-data:/data
+    restart: unless-stopped
+
 volumes:
   pascal-data:

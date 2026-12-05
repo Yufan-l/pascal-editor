@@ -2,6 +2,7 @@ import Image from 'next/image'
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { AppHomeLink } from './app-home-link'
+import { LanguagePicker } from './language-picker'
 
 /**
  * The dark chrome every page outside the editor shares, so the scenes list,
@@ -48,11 +49,14 @@ export function PascalMark({ className }: { className?: string }) {
 export function AppHeader({ children }: { children?: ReactNode }) {
   return (
     <header className="sticky top-0 z-20 border-border/50 border-b bg-sidebar">
-      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-6">
+      <div className="mx-auto flex min-h-14 max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-2 sm:h-14 sm:flex-nowrap sm:px-6 sm:py-0">
         <AppHomeLink>
           <PascalLogo />
         </AppHomeLink>
-        <div className="flex items-center gap-2">{children}</div>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          <LanguagePicker compact />
+          {children}
+        </div>
       </div>
     </header>
   )

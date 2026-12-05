@@ -1,15 +1,15 @@
-import { registerBundledLocales } from '@pascal-app/editor/locales'
+import { loadBundledLocale } from '@pascal-app/editor/locales/load'
 import { Agentation } from 'agentation'
 import { GeistPixelSquare } from 'geist/font/pixel'
 import { Barlow, Inter } from 'next/font/google'
 import localFont from 'next/font/local'
 import { headers } from 'next/headers'
+import { Suspense } from 'react'
 import { registerDevLocales } from '@/lib/dev-locales'
 import { PASCAL_LOCALE_HEADER, resolveUiLocale } from '@/lib/ui-locale'
 import { ClientBootstrap } from './client-bootstrap'
 import './globals.css'
 
-registerBundledLocales()
 registerDevLocales()
 
 const geistSans = localFont({
@@ -42,6 +42,8 @@ export default async function RootLayout({
   const enableDevDiagnostics =
     process.env.NODE_ENV === 'development' && process.env.PASCAL_DEV_DIAGNOSTICS === '1'
   const locale = resolveUiLocale((await headers()).get(PASCAL_LOCALE_HEADER))
+  await loadBundledLocale('en')
+  await loadBundledLocale(locale)
 
   return (
     <html
@@ -49,9 +51,11 @@ export default async function RootLayout({
       lang={locale}
     >
       <body className="font-sans">
-        <ClientBootstrap enableDevDiagnostics={enableDevDiagnostics} locale={locale}>
-          {children}
-        </ClientBootstrap>
+        <Suspense>
+          <ClientBootstrap enableDevDiagnostics={enableDevDiagnostics} locale={locale}>
+            {children}
+          </ClientBootstrap>
+        </Suspense>
         {enableDevDiagnostics && <Agentation />}
       </body>
     </html>

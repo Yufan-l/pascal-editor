@@ -1,9 +1,10 @@
 import { afterEach, expect, test } from 'bun:test'
 import { readdirSync } from 'node:fs'
 import { unstable_doesMiddlewareMatch } from 'next/experimental/testing/server'
+import { NextRequest } from 'next/server'
 import { issueSession, SESSION_COOKIE } from './lib/self-host-auth'
 import { resolveUiLocale } from './lib/ui-locale'
-import { config, gateRequest } from './proxy'
+import { config, gateRequest, proxy } from './proxy'
 
 const OLD_ENV = { ...process.env }
 
@@ -143,4 +144,19 @@ test('UI locale canonicalization is deterministic for server rendering', () => {
   expect(resolveUiLocale('zh-hans-cn')).toBe('zh-Hans-CN')
   expect(resolveUiLocale('')).toBe('en')
   expect(resolveUiLocale('not_a_locale')).toBe('en')
+})
+
+test('the proxy forwards the saved locale while an explicit link takes precedence', () => {
+  const saved = proxy(
+    new NextRequest('http://localhost:3002/', {
+      headers: { cookie: 'pascal-locale=zh-CN' },
+    }),
+  )
+  expect(saved.headers.get('x-middleware-request-x-pascal-locale')).toBe('zh-CN')
+  const explicit = proxy(
+    new NextRequest('http://localhost:3002/?lang=en', {
+      headers: { cookie: 'pascal-locale=zh-CN' },
+    }),
+  )
+  expect(explicit.headers.get('x-middleware-request-x-pascal-locale')).toBe('en')
 })

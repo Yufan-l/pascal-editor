@@ -88,20 +88,27 @@ try {
     expect(policy === 'frame-ancestors *', `content-security-policy: ${policy}`)
   })
 
-  await check('the proxy passes ?lang to the server-rendered layout', async () => {
-    for (const [query, lang] of [
-      ['', 'en'],
-      ['?lang=fr', 'fr'],
-    ]) {
-      const response = await get(`${origin}/${query}`)
-      const html = await response.text()
-      expect(response.status === 200, `/${query}: status ${response.status}`)
-      expect(
-        new RegExp(`<html[^>]*\\slang="${lang}"`).test(html),
-        `/${query} did not render <html lang="${lang}">`,
-      )
-    }
-  })
+  await check(
+    'the server-rendered locale follows explicit links before the saved preference',
+    async () => {
+      for (const [query, lang, cookie] of [
+        ['', 'en', undefined],
+        ['?lang=fr', 'fr', undefined],
+        ['', 'zh-CN', 'pascal-locale=zh-CN'],
+        ['?lang=en', 'en', 'pascal-locale=zh-CN'],
+      ]) {
+        const response = await get(`${origin}/${query}`, {
+          headers: cookie ? { cookie } : undefined,
+        })
+        const html = await response.text()
+        expect(response.status === 200, `/${query}: status ${response.status}`)
+        expect(
+          new RegExp(`<html[^>]*\\slang="${lang}"`).test(html),
+          `/${query} did not render <html lang="${lang}">`,
+        )
+      }
+    },
+  )
 
   await check('the proxy gates a non-loopback host', async () => {
     const page = await requestWithHost('/', 'editor.example.com')

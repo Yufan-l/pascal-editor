@@ -247,6 +247,26 @@ and numbers are present in the server response and match hydration.
 Unscoped editors follow the default `setLocale`; scoped hosts switch at runtime
 with `i18n.setLocale(...)`.
 
+The standalone app offers a language picker in page headers and the editor's
+Settings → Preferences. It loads only the selected compiled pack through
+`@pascal-app/editor/locales/load`, caches successful loads, and leaves the current
+language active if a download fails. English stays loaded for immediate fallback.
+The existing `registerBundledLocales()` entry remains available to hosts that want
+all bundled packs eagerly.
+
+The app remembers the choice in the `pascal-locale` cookie. An explicit `?lang=`
+takes precedence over that cookie; switching updates an existing `lang` parameter
+without dropping other query parameters. Editor switches update the current
+locale scope without refreshing the route or reloading the scene. Other pages
+refresh server-owned text after changing the preference. Server rendering and
+hydration wait for the same selected pack. Draft translations still fall back to
+English under the review policy above.
+
+Keep translation work in small changes based on the current app branch. Edit PO
+sources and regenerate compiled packs; do not manually merge generated catalog
+code. Reuse existing message IDs, keep English descriptors with their owning UI,
+and separate catalog changes from Docker, MCP, routing, and modeling work.
+
 ## AI-assisted fill
 
 `bun run i18n:translate -- fr` sends only missing or source-stale PO entries

@@ -10,11 +10,10 @@
 // idempotent under HMR.
 import '../lib/bootstrap'
 import { createI18n, defaultI18n, PascalI18nProvider } from '@pascal-app/core'
-import { registerBundledLocales } from '@pascal-app/editor/locales'
-import { type ReactNode, useEffect, useMemo } from 'react'
+import { loadBundledLocale } from '@pascal-app/editor/locales/load'
+import { type ReactNode, use, useEffect, useMemo } from 'react'
 import { registerDevLocales } from '@/lib/dev-locales'
 
-registerBundledLocales()
 registerDevLocales()
 
 export function ClientBootstrap({
@@ -26,6 +25,8 @@ export function ClientBootstrap({
   enableDevDiagnostics: boolean
   locale: string
 }) {
+  use(loadBundledLocale('en'))
+  use(loadBundledLocale(locale))
   const i18n = useMemo(() => createI18n({ locale }), [locale])
 
   useEffect(() => {
